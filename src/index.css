@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-oci-orange: #F15A24;
+  --color-oci-orange-hover: #D94A17;
+  --color-oci-orange-soft: #FEF0EB;
+  --color-oci-gold: #FBBD00;
+  --color-oci-gold-soft: #FFF9E6;
+  --color-oci-charcoal: #4D4D4D;
+  --color-oci-charcoal-deep: #2B2B2B;
+  --color-oci-sidebar: #262628;
+  --color-oci-sidebar-hover: #353538;
+  --color-oci-silver: #E6E6E6;
+  --color-oci-canvas: #F7F8FA;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", sans-serif;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-oci-canvas);
+    color: var(--color-oci-charcoal-deep);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D1D5DB;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9CA3AF;
+}
