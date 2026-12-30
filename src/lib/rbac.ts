@@ -66,6 +66,30 @@ export function canViewHrConfidential(role: RoleCode): boolean {
   return ['hr_admin', 'super_admin'].includes(role);
 }
 
+export function isGroupStrategicLead(user: {
+  role: RoleCode;
+  department?: string;
+  isStrategicLead?: boolean;
+}): boolean {
+  return (
+    user.role === 'super_admin' ||
+    user.role === 'group_executive' ||
+    Boolean(user.isStrategicLead) ||
+    user.department === 'Strategic Management'
+  );
+}
+
+export function canValidateIdeas(user: {
+  role: RoleCode;
+  department?: string;
+  isStrategicLead?: boolean;
+}): boolean {
+  return (
+    isGroupStrategicLead(user) ||
+    ['sbu_admin', 'dept_admin', 'manager_approver'].includes(user.role)
+  );
+}
+
 export function canViewDocument(
   doc: WorkplaceDocument,
   userRole: RoleCode,

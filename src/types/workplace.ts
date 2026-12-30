@@ -33,6 +33,7 @@ export interface UserProfile {
   businessUnitId: BusinessUnitId;
   department: string;
   mfaEnabled: boolean;
+  isStrategicLead?: boolean;
   mustChangePassword?: boolean;
   employmentStatus: 'active' | 'suspended' | 'terminated';
   avatarInitials: string;
@@ -72,6 +73,27 @@ export type DocumentLifecycleStatus =
 
 export type MalwareScanStatus = 'pending_scan' | 'clean' | 'quarantined';
 
+export interface DocumentVersionEntry {
+  id: string;
+  documentId: string;
+  versionNumber: string;
+  bucket: StorageBucket;
+  objectPath: string;
+  originalFilename: string;
+  sizeBytes?: number;
+  checksumSha256?: string;
+  scanStatus: MalwareScanStatus;
+  createdAt: string;
+}
+
+export interface DocumentReviewEntry {
+  id: string;
+  documentId: string;
+  decision: 'approved' | 'rejected' | 'changes_requested';
+  comments?: string;
+  decidedAt: string;
+}
+
 export interface WorkplaceDocument {
   id: string;
   title: string;
@@ -82,12 +104,14 @@ export interface WorkplaceDocument {
   bucket: StorageBucket;
   objectPath: string;
   currentVersion: string;
+  currentVersionId?: string;
   status: DocumentLifecycleStatus;
   scanStatus: MalwareScanStatus;
   ownerName: string;
   effectiveDate: string;
   reviewDueDate: string;
   sizeLabel: string;
+  versions?: DocumentVersionEntry[];
 }
 
 export type ZohoSignStatus =
@@ -203,6 +227,51 @@ export interface RecognitionItem {
   applauseCount: number;
 }
 
+export type IdeaStatus =
+  | 'submitted'
+  | 'under_validation'
+  | 'approved_for_implementation'
+  | 'implemented'
+  | 'rejected';
+
+export interface IdeaEntry {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  scope: 'sbu' | 'group';
+  businessUnitId: BusinessUnitId;
+  authorName: string;
+  status: IdeaStatus;
+  validatorNotes?: string;
+  upvotes: number;
+  createdAt: string;
+}
+
+export interface StrategyTrackerItem {
+  id: string;
+  businessUnitId: BusinessUnitId;
+  unitLabel: string;
+  initiativeNo: string;
+  initiativeTitle: string;
+  subInitiativeNo?: string;
+  subInitiativeTitle?: string;
+  activityNo?: string;
+  activityTitle?: string;
+  subActivityNo?: string;
+  subActivityTitle?: string;
+  responsibleUnit?: string;
+  responsiblePosition?: string;
+  responsibleName?: string;
+  plannedStartDate: string;
+  plannedEndDate: string;
+  actualStartDate?: string;
+  actualEndDate?: string;
+  staffRemarks?: string;
+  supervisorRemarks?: string;
+  notes?: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   timestamp: string;
@@ -210,6 +279,8 @@ export interface AuditLogEntry {
   role: string;
   eventType:
     | 'DOCUMENT_DOWNLOAD'
+    | 'DOCUMENT_PROMOTED'
+    | 'DOCUMENT_REVIEWED'
     | 'ZOHO_SIGN_INITIATED'
     | 'ZOHO_WEBHOOK_VERIFIED'
     | 'ROLE_ASSIGNMENT_CHANGE'

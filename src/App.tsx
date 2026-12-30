@@ -16,6 +16,8 @@ import {
   SelfServicePage,
   SupportPage,
 } from './pages/WorkplaceModulesPages';
+import { IdeationPage } from './pages/IdeationPage';
+import { ProjectTrackerPage } from './pages/ProjectTrackerPage';
 
 const WorkplaceRoutes: React.FC = () => {
   const { isAuthenticated, authMode, currentUser, mfaRequiredPending } = useWorkplace();
@@ -42,6 +44,8 @@ const WorkplaceRoutes: React.FC = () => {
         <Route path="/security-incident" element={<SupportPage mode="security_incident" />} />
         <Route path="/learning" element={<LearningPage />} />
         <Route path="/events" element={<EventsPage />} />
+        <Route path="/ideation" element={<IdeationPage />} />
+        <Route path="/tracker" element={<ProjectTrackerPage />} />
         <Route path="/recognition" element={<RecognitionPage />} />
         <Route path="/admin" element={<AdminAuditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
