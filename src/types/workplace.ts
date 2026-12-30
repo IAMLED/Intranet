@@ -72,6 +72,27 @@ export type DocumentLifecycleStatus =
 
 export type MalwareScanStatus = 'pending_scan' | 'clean' | 'quarantined';
 
+export interface DocumentVersionEntry {
+  id: string;
+  documentId: string;
+  versionNumber: string;
+  bucket: StorageBucket;
+  objectPath: string;
+  originalFilename: string;
+  sizeBytes?: number;
+  checksumSha256?: string;
+  scanStatus: MalwareScanStatus;
+  createdAt: string;
+}
+
+export interface DocumentReviewEntry {
+  id: string;
+  documentId: string;
+  decision: 'approved' | 'rejected' | 'changes_requested';
+  comments?: string;
+  decidedAt: string;
+}
+
 export interface WorkplaceDocument {
   id: string;
   title: string;
@@ -82,12 +103,14 @@ export interface WorkplaceDocument {
   bucket: StorageBucket;
   objectPath: string;
   currentVersion: string;
+  currentVersionId?: string;
   status: DocumentLifecycleStatus;
   scanStatus: MalwareScanStatus;
   ownerName: string;
   effectiveDate: string;
   reviewDueDate: string;
   sizeLabel: string;
+  versions?: DocumentVersionEntry[];
 }
 
 export type ZohoSignStatus =
@@ -210,6 +233,8 @@ export interface AuditLogEntry {
   role: string;
   eventType:
     | 'DOCUMENT_DOWNLOAD'
+    | 'DOCUMENT_PROMOTED'
+    | 'DOCUMENT_REVIEWED'
     | 'ZOHO_SIGN_INITIATED'
     | 'ZOHO_WEBHOOK_VERIFIED'
     | 'ROLE_ASSIGNMENT_CHANGE'

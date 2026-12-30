@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import {
+  CheckCircle2,
   Download,
   FileLock2,
   FolderLock,
+  History,
   Plus,
   Search,
   ShieldCheck,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { useWorkplace } from '../context/WorkplaceContext';
 import { canViewDocument } from '../lib/rbac';
@@ -23,16 +26,43 @@ const BUCKET_CARDS: { id: StorageBucket; purpose: string }[] = [
 ];
 
 export const DocumentsPage: React.FC = () => {
-  const { currentUser, documents, simulateDocumentUpload, getSignedDocumentUrl, addAuditLog } =
-    useWorkplace();
+  const {
+    currentUser,
+    documents,
+    uploadDocumentFile,
+    uploadNewVersion,
+    reviewDocument,
+    getSignedDocumentUrl,
+    addAuditLog,
+  } = useWorkplace();
+
   const [search, setSearch] = useState('');
   const [selectedBucket, setSelectedBucket] = useState<string>('all');
   const [showUpload, setShowUpload] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadType, setUploadType] = useState<WorkplaceDocument['documentType']>('Policy');
   const [uploadCategory, setUploadCategory] = useState('Governance');
   const [uploadClass, setUploadClass] =
     useState<WorkplaceDocument['classification']>('Group-Wide');
+  const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [signedUrlToast, setSignedUrlToast] = useState<string | null>(null);
+
+  // Version & Review drawer state
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
+  const [newVersionFile, setNewVersionFile] = useState<File | null>(null);
+  const [reviewComments, setReviewComments] = useState('');
+  const [drawerBusy, setDrawerBusy] = useState(false);
+
+  const canReview = [
+    'super_admin',
+    'group_executive',
+    'sbu_admin',
+    'dept_admin',
+    'hr_admin',
+    'manager_approver',
+  ].includes(currentUser.role);
 
   const authorisedDocs = documents.filter((d) =>
     canViewDocument(d, currentUser.role, currentUser.businessUnitId)
@@ -46,6 +76,8 @@ export const DocumentsPage: React.FC = () => {
     return matchesBucket && matchesSearch;
   });
 
+  const activeDoc = authorisedDocs.find((d) => d.id === activeDocId) ?? null;
+
   const handleDownload = async (doc: WorkplaceDocument) => {
     if (doc.scanStatus !== 'clean') return;
     const signedUrl = await getSignedDocumentUrl(doc);
@@ -58,17 +90,61 @@ export const DocumentsPage: React.FC = () => {
       window.open(signedUrl, '_blank', 'noopener,noreferrer');
     }
     setSignedUrlToast(
-      `Issued short-lived (60s) authorised signed URL for "${doc.title}" (${doc.currentVersion}). Audit event logged.`
+      `Issued short-lived (60s) authorised signed URL for "${doc.title}" (${doc.currentVersion}). Access & audit events logged.`
     );
     setTimeout(() => setSignedUrlToast(null), 4000);
   };
 
-  const handleUploadSubmit = (e: React.FormEvent) => {
+  const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadTitle.trim()) return;
-    simulateDocumentUpload(uploadTitle.trim(), uploadCategory, uploadClass);
-    setUploadTitle('');
-    setShowUpload(false);
+    setUploadError(null);
+    setUploadLoading(true);
+    try {
+      const err = await uploadDocumentFile({
+        file: uploadFile,
+        title: uploadTitle.trim(),
+        category: uploadCategory,
+        documentType: uploadType,
+        classification: uploadClass,
+      });
+      if (err) {
+        setUploadError(err);
+      } else {
+        setUploadTitle('');
+        setUploadFile(null);
+        setShowUpload(false);
+        setSignedUrlToast(
+          'Document uploaded to temporary-uploads, validated, and promoted to private storage.'
+        );
+        setTimeout(() => setSignedUrlToast(null), 4000);
+      }
+    } finally {
+      setUploadLoading(false);
+    }
+  };
+
+  const handleNewVersionUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDoc || !newVersionFile) return;
+    setDrawerBusy(true);
+    try {
+      await uploadNewVersion(activeDoc, newVersionFile);
+      setNewVersionFile(null);
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
+
+  const handleReview = async (decision: 'approved' | 'changes_requested') => {
+    if (!activeDoc) return;
+    setDrawerBusy(true);
+    try {
+      await reviewDocument(activeDoc, decision, reviewComments);
+      setReviewComments('');
+    } finally {
+      setDrawerBusy(false);
+    }
   };
 
   return (
@@ -77,7 +153,8 @@ export const DocumentsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-[#2B2B2B]">Document & Knowledge Centre</h1>
           <p className="text-sm text-[#4D4D4D]">
-            Backed by 6 private Supabase Storage buckets with malware quarantine & RLS enforcement.
+            Backed by 6 private Supabase Storage buckets with quarantine validation, immutable
+            versioning & RLS enforcement.
           </p>
         </div>
         <button
@@ -100,23 +177,38 @@ export const DocumentsPage: React.FC = () => {
       {showUpload && (
         <form
           onSubmit={handleUploadSubmit}
-          className="rounded-xl border border-[#F15A24]/30 bg-white p-5 shadow-sm"
+          className="space-y-4 rounded-xl border border-[#F15A24]/30 bg-white p-5 shadow-sm"
         >
-          <div className="mb-3 flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <UploadCloud className="h-5 w-5 text-[#F15A24]" />
             <h2 className="text-sm font-bold text-[#2B2B2B]">
-              Controlled Upload (Stages in temporary-uploads for malware scan)
+              Controlled Upload (Stages in temporary-uploads → Validation → Private Bucket)
             </h2>
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
             <input
               type="text"
               value={uploadTitle}
               onChange={(e) => setUploadTitle(e.target.value)}
               placeholder="Document title"
               required
-              className="rounded-lg border border-[#E6E6E6] px-3 py-2 text-sm focus:border-[#F15A24] focus:outline-none"
+              className="rounded-lg border border-[#E6E6E6] px-3 py-2 text-sm md:col-span-2 focus:border-[#F15A24] focus:outline-none"
             />
+            <select
+              value={uploadType}
+              onChange={(e) =>
+                setUploadType(e.target.value as WorkplaceDocument['documentType'])
+              }
+              className="rounded-lg border border-[#E6E6E6] px-3 py-2 text-sm"
+            >
+              <option value="Policy">Policy</option>
+              <option value="SOP">SOP</option>
+              <option value="Template">Template</option>
+              <option value="Governance">Governance</option>
+              <option value="Operations">Operations</option>
+              <option value="HR Record">HR Record</option>
+            </select>
             <select
               value={uploadCategory}
               onChange={(e) => setUploadCategory(e.target.value)}
@@ -126,7 +218,11 @@ export const DocumentsPage: React.FC = () => {
               <option>Operations</option>
               <option>Finance</option>
               <option>Legal & Procurement</option>
+              <option>Human Resources</option>
             </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <select
               value={uploadClass}
               onChange={(e) =>
@@ -134,12 +230,26 @@ export const DocumentsPage: React.FC = () => {
               }
               className="rounded-lg border border-[#E6E6E6] px-3 py-2 text-sm"
             >
-              <option value="Group-Wide">Group-Wide</option>
-              <option value="SBU-Restricted">SBU-Restricted</option>
-              <option value="Confidential HR">Confidential HR</option>
+              <option value="Group-Wide">Group-Wide (group-documents)</option>
+              <option value="SBU-Restricted">SBU-Restricted (sbu-documents)</option>
+              <option value="Confidential HR">Confidential HR (hr-confidential)</option>
             </select>
+
+            <input
+              type="file"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.pptx,.txt,.csv,.png,.jpg,.jpeg"
+              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+              className="rounded-lg border border-[#E6E6E6] bg-[#F7F8FA] px-3 py-1.5 text-xs text-[#4D4D4D] file:mr-3 file:rounded-md file:border-0 file:bg-[#262628] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white"
+            />
           </div>
-          <div className="mt-4 flex justify-end gap-2">
+
+          {uploadError && (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {uploadError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowUpload(false)}
@@ -149,9 +259,10 @@ export const DocumentsPage: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-[#F15A24] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#D94A17]"
+              disabled={uploadLoading}
+              className="rounded-lg bg-[#F15A24] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#D94A17] disabled:opacity-60"
             >
-              Upload to Quarantine
+              {uploadLoading ? 'Scanning & Promoting...' : 'Upload to Quarantine'}
             </button>
           </div>
         </form>
@@ -205,7 +316,7 @@ export const DocumentsPage: React.FC = () => {
                 <th className="px-4 py-3">Bucket & Path</th>
                 <th className="px-4 py-3">Version</th>
                 <th className="px-4 py-3">Scan / Status</th>
-                <th className="px-4 py-3 text-right">Access</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6E6E6]">
@@ -229,22 +340,44 @@ export const DocumentsPage: React.FC = () => {
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
                       <StatusBadge
-                        label={doc.scanStatus === 'clean' ? 'Scan Clean' : 'Quarantine Scan'}
-                        tone={doc.scanStatus === 'clean' ? 'green' : 'gold'}
+                        label={
+                          doc.scanStatus === 'clean'
+                            ? 'Scan Clean'
+                            : doc.scanStatus === 'quarantined'
+                              ? 'Quarantined'
+                              : 'Quarantine Scan'
+                        }
+                        tone={
+                          doc.scanStatus === 'clean'
+                            ? 'green'
+                            : doc.scanStatus === 'quarantined'
+                              ? 'red'
+                              : 'gold'
+                        }
                       />
-                      <StatusBadge label={doc.status.replace('_', ' ')} tone="gray" />
+                      <StatusBadge label={doc.status.replace(/_/g, ' ')} tone="gray" />
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      disabled={doc.scanStatus !== 'clean'}
-                      onClick={() => handleDownload(doc)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E6E6] px-3 py-1.5 text-xs font-semibold text-[#2B2B2B] transition hover:border-[#F15A24] hover:text-[#F15A24] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Signed URL
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveDocId(doc.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E6E6E6] px-2.5 py-1.5 text-xs font-semibold text-[#4D4D4D] transition hover:border-[#4D4D4D]"
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        Versions
+                      </button>
+                      <button
+                        type="button"
+                        disabled={doc.scanStatus !== 'clean'}
+                        onClick={() => handleDownload(doc)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E6E6] px-3 py-1.5 text-xs font-semibold text-[#2B2B2B] transition hover:border-[#F15A24] hover:text-[#F15A24] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Signed URL
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -252,6 +385,132 @@ export const DocumentsPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Immutable Version History & Review Modal */}
+      {activeDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[#E6E6E6] pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-[#2B2B2B]">{activeDoc.title}</h2>
+                <p className="text-xs text-[#4D4D4D]">
+                  {activeDoc.classification} • Current: {activeDoc.currentVersion} • Status:{' '}
+                  {activeDoc.status.replace(/_/g, ' ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDocId(null)}
+                className="rounded-lg p-1.5 text-[#4D4D4D] hover:bg-gray-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Version History */}
+            <div className="mt-4">
+              <h3 className="mb-2 text-xs font-bold tracking-wide text-[#4D4D4D] uppercase">
+                Immutable Version History
+              </h3>
+              <div className="space-y-2">
+                {(activeDoc.versions && activeDoc.versions.length > 0
+                  ? activeDoc.versions
+                  : [
+                      {
+                        id: 'v-current',
+                        documentId: activeDoc.id,
+                        versionNumber: activeDoc.currentVersion,
+                        bucket: activeDoc.bucket,
+                        objectPath: activeDoc.objectPath,
+                        originalFilename: activeDoc.objectPath.split('/').pop() || 'document',
+                        scanStatus: activeDoc.scanStatus,
+                        createdAt: activeDoc.effectiveDate,
+                      },
+                    ]
+                ).map((ver) => (
+                  <div
+                    key={ver.id}
+                    className="flex items-center justify-between rounded-lg border border-[#E6E6E6] bg-[#F7F8FA] px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[#2B2B2B]">
+                        {ver.versionNumber} — {ver.originalFilename}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#4D4D4D]">
+                        {ver.bucket}/{ver.objectPath}
+                      </p>
+                    </div>
+                    <StatusBadge
+                      label={ver.scanStatus}
+                      tone={ver.scanStatus === 'clean' ? 'green' : 'gold'}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Upload New Version */}
+            <form
+              onSubmit={handleNewVersionUpload}
+              className="mt-5 rounded-xl border border-[#E6E6E6] p-4"
+            >
+              <h3 className="mb-2 text-xs font-bold text-[#2B2B2B]">
+                Upload New Revision (Preserves Prior Versions)
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="file"
+                  required
+                  onChange={(e) => setNewVersionFile(e.target.files?.[0] ?? null)}
+                  className="flex-1 text-xs text-[#4D4D4D]"
+                />
+                <button
+                  type="submit"
+                  disabled={drawerBusy || !newVersionFile}
+                  className="rounded-lg bg-[#262628] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4D4D4D] disabled:opacity-50"
+                >
+                  Upload Revision
+                </button>
+              </div>
+            </form>
+
+            {/* Reviewer Approval Controls */}
+            {canReview && (
+              <div className="mt-5 rounded-xl border border-[#E6E6E6] bg-[#F7F8FA] p-4">
+                <h3 className="mb-2 text-xs font-bold text-[#2B2B2B]">
+                  Review & Publication Decision
+                </h3>
+                <input
+                  type="text"
+                  value={reviewComments}
+                  onChange={(e) => setReviewComments(e.target.value)}
+                  placeholder="Optional review comments..."
+                  className="mb-3 w-full rounded-lg border border-[#E6E6E6] bg-white px-3 py-2 text-xs focus:border-[#F15A24] focus:outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={drawerBusy}
+                    onClick={() => handleReview('changes_requested')}
+                    className="rounded-lg border border-[#E6E6E6] bg-white px-3 py-1.5 text-xs font-semibold text-[#4D4D4D] hover:bg-gray-50"
+                  >
+                    Request Changes
+                  </button>
+                  <button
+                    type="button"
+                    disabled={drawerBusy}
+                    onClick={() => handleReview('approved')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#F15A24] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D94A17]"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Approve & Publish
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

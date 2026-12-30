@@ -19,6 +19,8 @@ import type {
   AuditLogEntry,
   BusinessUnit,
   BusinessUnitId,
+  DocumentReviewEntry,
+  DocumentVersionEntry,
   EmployeeDirectoryEntry,
   RamsRequest,
   RecognitionItem,
@@ -52,6 +54,14 @@ export interface PublishAnnouncementInput {
   requiresAcknowledgement: boolean;
 }
 
+export interface UploadDocumentInput {
+  file: File | null;
+  title: string;
+  category: string;
+  documentType: WorkplaceDocument['documentType'];
+  classification: WorkplaceDocument['classification'];
+}
+
 interface WorkplaceContextValue {
   isAuthenticated: boolean;
   authMode: 'supabase' | 'demo';
@@ -80,11 +90,13 @@ interface WorkplaceContextValue {
   publishAnnouncement: (input: PublishAnnouncementInput) => Promise<string | null>;
   acknowledgeAnnouncement: (id: string) => Promise<void>;
   documents: WorkplaceDocument[];
-  simulateDocumentUpload: (
-    title: string,
-    category: string,
-    classification: WorkplaceDocument['classification']
-  ) => void;
+  uploadDocumentFile: (input: UploadDocumentInput) => Promise<string | null>;
+  uploadNewVersion: (doc: WorkplaceDocument, file: File) => Promise<string | null>;
+  reviewDocument: (
+    doc: WorkplaceDocument,
+    decision: DocumentReviewEntry['decision'],
+    comments: string
+  ) => Promise<string | null>;
   getSignedDocumentUrl: (doc: WorkplaceDocument) => Promise<string | null>;
   signingTransactions: SigningTransaction[];
   initiateSigning: (title: string, sourceDoc: string, signerName: string) => Promise<void>;
@@ -185,15 +197,18 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     }
 
-    const [buRes, deptRes, profilesRes, annRes, evtRes, recRes, auditRes] = await Promise.all([
-      supabase.from('business_units').select('*').eq('is_active', true).order('id'),
-      supabase.from('departments').select('*').eq('business_unit_id', 'group').order('name'),
-      supabase.from('profiles').select('*').order('full_name'),
-      supabase.from('announcements').select('*').order('published_at', { ascending: false }),
-      supabase.from('events').select('*').order('event_date', { ascending: true }),
-      supabase.from('recognition_items').select('*').order('published_at', { ascending: false }),
-      supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
-    ]);
+    const [buRes, deptRes, profilesRes, annRes, docRes, verRes, evtRes, recRes, auditRes] =
+      await Promise.all([
+        supabase.from('business_units').select('*').eq('is_active', true).order('id'),
+        supabase.from('departments').select('*').eq('business_unit_id', 'group').order('name'),
+        supabase.from('profiles').select('*').order('full_name'),
+        supabase.from('announcements').select('*').order('published_at', { ascending: false }),
+        supabase.from('documents').select('*').order('updated_at', { ascending: false }),
+        supabase.from('document_versions').select('*').order('created_at', { ascending: false }),
+        supabase.from('events').select('*').order('event_date', { ascending: true }),
+        supabase.from('recognition_items').select('*').order('published_at', { ascending: false }),
+        supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
+      ]);
 
     if (buRes.data && buRes.data.length > 0) {
       setBusinessUnits(
@@ -275,6 +290,61 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           acknowledged: false,
           attachmentName: a.attachment_name ?? undefined,
         }))
+      );
+    }
+
+    if (docRes.data && docRes.data.length > 0) {
+      const versionsByDoc = new Map<string, DocumentVersionEntry[]>();
+      (verRes.data ?? []).forEach((v) => {
+        const list = versionsByDoc.get(v.document_id as string) ?? [];
+        list.push({
+          id: v.id as string,
+          documentId: v.document_id as string,
+          versionNumber: v.version_number as string,
+          bucket: v.bucket_id as WorkplaceDocument['bucket'],
+          objectPath: v.object_path as string,
+          originalFilename: v.original_filename as string,
+          sizeBytes: v.size_bytes ?? undefined,
+          checksumSha256: v.checksum_sha256 ?? undefined,
+          scanStatus: v.scan_status as WorkplaceDocument['scanStatus'],
+          createdAt: String(v.created_at).slice(0, 16).replace('T', ' '),
+        });
+        versionsByDoc.set(v.document_id as string, list);
+      });
+
+      setDocuments(
+        docRes.data.map((d) => {
+          const versions = versionsByDoc.get(d.id as string) ?? [];
+          const currentVer =
+            versions.find((v) => v.id === d.current_version_id) ?? versions[0];
+          const sizeBytes = currentVer?.sizeBytes ?? 0;
+          const sizeLabel =
+            sizeBytes > 1024 * 1024
+              ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+              : sizeBytes > 0
+                ? `${Math.max(1, Math.round(sizeBytes / 1024))} KB`
+                : '—';
+
+          return {
+            id: d.id as string,
+            title: d.title as string,
+            documentType: d.document_type as WorkplaceDocument['documentType'],
+            category: d.category as string,
+            classification: d.classification as WorkplaceDocument['classification'],
+            businessUnitId: d.business_unit_id as BusinessUnitId,
+            bucket: currentVer?.bucket ?? 'temporary-uploads',
+            objectPath: currentVer?.objectPath ?? '',
+            currentVersion: d.current_version as string,
+            currentVersionId: (d.current_version_id as string) ?? undefined,
+            status: d.workflow_status as WorkplaceDocument['status'],
+            scanStatus: currentVer?.scanStatus ?? 'pending_scan',
+            ownerName: d.owner_name as string,
+            effectiveDate: d.effective_at ? String(d.effective_at) : 'Pending Review',
+            reviewDueDate: d.review_due_at ? String(d.review_due_at) : '2027-12-31',
+            sizeLabel,
+            versions,
+          };
+        })
       );
     }
 
@@ -600,12 +670,16 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
-  const simulateDocumentUpload = (
-    title: string,
-    category: string,
-    classification: WorkplaceDocument['classification']
-  ) => {
-    const newId = `doc-${Date.now()}`;
+  const computeSha256 = async (file: File): Promise<string> => {
+    const buffer = await file.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  const uploadDocumentFile = async (input: UploadDocumentInput): Promise<string | null> => {
+    const { file, title, category, documentType, classification } = input;
     const targetBucket: WorkplaceDocument['bucket'] =
       classification === 'Confidential HR'
         ? 'hr-confidential'
@@ -613,22 +687,115 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ? 'sbu-documents'
           : 'group-documents';
 
+    const safeFileName = (file?.name || `${title.toLowerCase().replace(/\s+/g, '-')}.pdf`).replace(
+      /[^a-zA-Z0-9._-]/g,
+      '-'
+    );
+
+    if (authMode === 'supabase' && supabase && file) {
+      if (file.size > 25 * 1024 * 1024) {
+        return 'File exceeds the 25 MB maximum upload size.';
+      }
+
+      const checksum = await computeSha256(file);
+      const { data: docRow, error: docErr } = await supabase
+        .from('documents')
+        .insert({
+          title,
+          document_type: documentType,
+          category,
+          classification,
+          business_unit_id: currentUser.businessUnitId,
+          department: currentUser.department,
+          owner_user_id: currentUser.id,
+          owner_name: currentUser.fullName,
+          current_version: 'v1.0',
+          workflow_status: 'submitted_for_review',
+        })
+        .select('id')
+        .single();
+
+      if (docErr || !docRow) {
+        return docErr?.message || 'Failed to create document record.';
+      }
+
+      const tempPath = `${crypto.randomUUID()}/${safeFileName}`;
+      const { error: storageErr } = await supabase.storage
+        .from('temporary-uploads')
+        .upload(tempPath, file, { contentType: file.type || 'application/octet-stream' });
+
+      if (storageErr) {
+        return storageErr.message;
+      }
+
+      const { data: verRow, error: verErr } = await supabase
+        .from('document_versions')
+        .insert({
+          document_id: docRow.id,
+          version_number: 'v1.0',
+          bucket_id: 'temporary-uploads',
+          object_path: tempPath,
+          original_filename: file.name,
+          detected_mime_type: file.type || 'application/octet-stream',
+          size_bytes: file.size,
+          checksum_sha256: checksum,
+          scan_status: 'pending_scan',
+          uploaded_by: currentUser.id,
+        })
+        .select('id')
+        .single();
+
+      if (verErr || !verRow) {
+        return verErr?.message || 'Failed to create document version record.';
+      }
+
+      const categorySlug = category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const targetPath =
+        classification === 'SBU-Restricted'
+          ? `${currentUser.businessUnitId}/${categorySlug}/${docRow.id}/v1.0/${safeFileName}`
+          : `${categorySlug}/${docRow.id}/v1.0/${safeFileName}`;
+
+      const { data: promoData, error: promoErr } = await supabase.functions.invoke(
+        'promote-document',
+        {
+          body: {
+            documentId: docRow.id,
+            versionId: verRow.id,
+            tempPath,
+            targetBucket,
+            targetPath,
+            originalFilename: file.name,
+          },
+        }
+      );
+
+      if (promoErr || promoData?.error) {
+        await loadLiveSupabaseData(currentUser.id, currentUser.email);
+        return promoErr?.message || promoData?.error || 'Validation failed.';
+      }
+
+      await loadLiveSupabaseData(currentUser.id, currentUser.email);
+      return null;
+    }
+
+    // Demo fallback simulation
+    const newId = `doc-${Date.now()}`;
     const stagedDoc: WorkplaceDocument = {
       id: newId,
       title,
-      documentType: 'Policy',
+      documentType,
       category,
       classification,
       businessUnitId: currentUser.businessUnitId,
       bucket: 'temporary-uploads',
-      objectPath: `upload-${newId.slice(-5)}/${title.toLowerCase().replace(/\s+/g, '-')}.pdf`,
+      objectPath: `upload-${newId.slice(-5)}/${safeFileName}`,
       currentVersion: 'v1.0',
       status: 'submitted_for_review',
       scanStatus: 'pending_scan',
       ownerName: currentUser.fullName,
       effectiveDate: 'Pending Scan',
       reviewDueDate: '2027-12-31',
-      sizeLabel: '1.1 MB',
+      sizeLabel: file ? `${Math.max(1, Math.round(file.size / 1024))} KB` : '1.1 MB',
     };
 
     setDocuments((prev) => [stagedDoc, ...prev]);
@@ -648,6 +815,139 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         )
       );
     }, 1500);
+    return null;
+  };
+
+  const uploadNewVersion = async (doc: WorkplaceDocument, file: File): Promise<string | null> => {
+    const currentNum = parseInt(doc.currentVersion.replace(/[^0-9]/g, ''), 10) || 1;
+    const nextVersion = `v${currentNum + 1}.0`;
+    const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
+
+    if (authMode === 'supabase' && supabase) {
+      const checksum = await computeSha256(file);
+      const tempPath = `${crypto.randomUUID()}/${safeFileName}`;
+      const { error: storageErr } = await supabase.storage
+        .from('temporary-uploads')
+        .upload(tempPath, file, { contentType: file.type || 'application/octet-stream' });
+
+      if (storageErr) return storageErr.message;
+
+      const { data: verRow, error: verErr } = await supabase
+        .from('document_versions')
+        .insert({
+          document_id: doc.id,
+          version_number: nextVersion,
+          bucket_id: 'temporary-uploads',
+          object_path: tempPath,
+          original_filename: file.name,
+          detected_mime_type: file.type || 'application/octet-stream',
+          size_bytes: file.size,
+          checksum_sha256: checksum,
+          scan_status: 'pending_scan',
+          uploaded_by: currentUser.id,
+        })
+        .select('id')
+        .single();
+
+      if (verErr || !verRow) return verErr?.message || 'Failed to record new version.';
+
+      await supabase
+        .from('documents')
+        .update({ current_version: nextVersion, updated_at: new Date().toISOString() })
+        .eq('id', doc.id);
+
+      const categorySlug = doc.category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const targetBucket: WorkplaceDocument['bucket'] =
+        doc.classification === 'Confidential HR'
+          ? 'hr-confidential'
+          : doc.classification === 'SBU-Restricted'
+            ? 'sbu-documents'
+            : 'group-documents';
+      const targetPath =
+        doc.classification === 'SBU-Restricted'
+          ? `${doc.businessUnitId}/${categorySlug}/${doc.id}/${nextVersion}/${safeFileName}`
+          : `${categorySlug}/${doc.id}/${nextVersion}/${safeFileName}`;
+
+      const { data: promoData, error: promoErr } = await supabase.functions.invoke(
+        'promote-document',
+        {
+          body: {
+            documentId: doc.id,
+            versionId: verRow.id,
+            tempPath,
+            targetBucket,
+            targetPath,
+            originalFilename: file.name,
+          },
+        }
+      );
+
+      await loadLiveSupabaseData(currentUser.id, currentUser.email);
+      if (promoErr || promoData?.error) return promoErr?.message || promoData?.error;
+      return null;
+    }
+
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === doc.id
+          ? {
+              ...d,
+              currentVersion: nextVersion,
+              versions: [
+                {
+                  id: `ver-${Date.now()}`,
+                  documentId: doc.id,
+                  versionNumber: nextVersion,
+                  bucket: d.bucket,
+                  objectPath: `${d.objectPath.split('/').slice(0, -1).join('/')}/${safeFileName}`,
+                  originalFilename: file.name,
+                  sizeBytes: file.size,
+                  scanStatus: 'clean',
+                  createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                },
+                ...(d.versions ?? []),
+              ],
+            }
+          : d
+      )
+    );
+    return null;
+  };
+
+  const reviewDocument = async (
+    doc: WorkplaceDocument,
+    decision: DocumentReviewEntry['decision'],
+    comments: string
+  ): Promise<string | null> => {
+    const nextStatus: WorkplaceDocument['status'] =
+      decision === 'approved' ? 'published' : 'draft';
+
+    if (authMode === 'supabase' && supabase) {
+      const { error: revErr } = await supabase.from('document_reviews').insert({
+        document_id: doc.id,
+        version_id: doc.currentVersionId ?? null,
+        reviewer_id: currentUser.id,
+        decision,
+        comments,
+      });
+      if (revErr) return revErr.message;
+
+      const { error: docErr } = await supabase
+        .from('documents')
+        .update({
+          workflow_status: nextStatus,
+          effective_at: decision === 'approved' ? new Date().toISOString().slice(0, 10) : null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', doc.id);
+      if (docErr) return docErr.message;
+    }
+
+    setDocuments((prev) =>
+      prev.map((d) => (d.id === doc.id ? { ...d, status: nextStatus } : d))
+    );
+    await addAuditLog('DOCUMENT_REVIEWED', `${doc.title} (${decision})`, 'Allowed');
+    return null;
   };
 
   const getSignedDocumentUrl = async (doc: WorkplaceDocument): Promise<string | null> => {
@@ -655,6 +955,15 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const { data, error } = await supabase.storage
         .from(doc.bucket)
         .createSignedUrl(doc.objectPath, 60);
+
+      await supabase.from('document_access_events').insert({
+        document_id: doc.id,
+        version_id: doc.currentVersionId ?? null,
+        actor_id: currentUser.id,
+        access_method: !error && data?.signedUrl ? 'signed_url' : 'denied',
+        outcome: !error && data?.signedUrl ? 'Allowed' : 'Blocked',
+      });
+
       if (!error && data?.signedUrl) {
         return data.signedUrl;
       }
@@ -819,7 +1128,9 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         publishAnnouncement,
         acknowledgeAnnouncement,
         documents,
-        simulateDocumentUpload,
+        uploadDocumentFile,
+        uploadNewVersion,
+        reviewDocument,
         getSignedDocumentUrl,
         signingTransactions,
         initiateSigning,
