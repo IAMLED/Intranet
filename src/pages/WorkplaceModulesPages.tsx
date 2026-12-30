@@ -372,6 +372,7 @@ export const AdminAuditPage: React.FC = () => {
     adminProfiles,
     provisionUser,
     updateUserProfileRole,
+    toggleStrategicLead,
     auditLogs,
   } = useWorkplace();
 
@@ -634,7 +635,7 @@ export const AdminAuditPage: React.FC = () => {
                     </select>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge
                         label={u.mfaEnabled ? 'MFA Verified' : 'MFA Pending'}
                         tone={u.mfaEnabled ? 'green' : 'gold'}
@@ -642,6 +643,14 @@ export const AdminAuditPage: React.FC = () => {
                       {u.mustChangePassword && (
                         <StatusBadge label="Temp Password" tone="orange" />
                       )}
+                      <label className="ml-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#4D4D4D]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(u.isStrategicLead)}
+                          onChange={(e) => toggleStrategicLead(u.id, e.target.checked)}
+                        />
+                        Strategic Lead
+                      </label>
                     </div>
                   </td>
                 </tr>

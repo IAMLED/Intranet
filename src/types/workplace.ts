@@ -33,6 +33,7 @@ export interface UserProfile {
   businessUnitId: BusinessUnitId;
   department: string;
   mfaEnabled: boolean;
+  isStrategicLead?: boolean;
   mustChangePassword?: boolean;
   employmentStatus: 'active' | 'suspended' | 'terminated';
   avatarInitials: string;
@@ -224,6 +225,51 @@ export interface RecognitionItem {
   message: string;
   publishedAt: string;
   applauseCount: number;
+}
+
+export type IdeaStatus =
+  | 'submitted'
+  | 'under_validation'
+  | 'approved_for_implementation'
+  | 'implemented'
+  | 'rejected';
+
+export interface IdeaEntry {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  scope: 'sbu' | 'group';
+  businessUnitId: BusinessUnitId;
+  authorName: string;
+  status: IdeaStatus;
+  validatorNotes?: string;
+  upvotes: number;
+  createdAt: string;
+}
+
+export interface StrategyTrackerItem {
+  id: string;
+  businessUnitId: BusinessUnitId;
+  unitLabel: string;
+  initiativeNo: string;
+  initiativeTitle: string;
+  subInitiativeNo?: string;
+  subInitiativeTitle?: string;
+  activityNo?: string;
+  activityTitle?: string;
+  subActivityNo?: string;
+  subActivityTitle?: string;
+  responsibleUnit?: string;
+  responsiblePosition?: string;
+  responsibleName?: string;
+  plannedStartDate: string;
+  plannedEndDate: string;
+  actualStartDate?: string;
+  actualEndDate?: string;
+  staffRemarks?: string;
+  supervisorRemarks?: string;
+  notes?: string;
 }
 
 export interface AuditLogEntry {

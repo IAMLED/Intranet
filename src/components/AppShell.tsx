@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Award,
+  BarChart3,
   Bell,
   Calendar,
   ChevronLeft,
@@ -13,6 +14,7 @@ import {
   GraduationCap,
   Headset,
   LayoutDashboard,
+  Lightbulb,
   LogOut,
   Megaphone,
   Menu,
@@ -79,6 +81,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           badge: unreadMandatory > 0 ? unreadMandatory : undefined,
         },
         { to: '/events', label: 'Events & Calendar', icon: Calendar },
+        { to: '/ideation', label: 'Ideation Hub', icon: Lightbulb },
+        { to: '/tracker', label: 'Project Tracker', icon: BarChart3 },
       ],
     },
     {

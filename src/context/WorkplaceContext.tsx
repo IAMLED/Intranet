@@ -8,11 +8,13 @@ import {
   INITIAL_AUDIT_LOGS,
   INITIAL_DOCUMENTS,
   INITIAL_EVENTS,
+  INITIAL_IDEAS,
   INITIAL_RAMS_REQUESTS,
   INITIAL_RECOGNITION,
   INITIAL_SELF_SERVICE,
   INITIAL_SIGNING_TRANSACTIONS,
   INITIAL_TICKETS,
+  INITIAL_TRACKER_ITEMS,
 } from '../data/mockWorkplaceData';
 import type {
   Announcement,
@@ -22,12 +24,15 @@ import type {
   DocumentReviewEntry,
   DocumentVersionEntry,
   EmployeeDirectoryEntry,
+  IdeaEntry,
+  IdeaStatus,
   RamsRequest,
   RecognitionItem,
   RoleCode,
   SelfServiceRequest,
   ServiceTicket,
   SigningTransaction,
+  StrategyTrackerItem,
   UserProfile,
   WorkplaceDocument,
   WorkplaceEvent,
@@ -117,6 +122,31 @@ interface WorkplaceContextValue {
   toggleEventRegistration: (eventId: string) => Promise<void>;
   recognition: RecognitionItem[];
   applaudRecognition: (id: string) => Promise<void>;
+  ideas: IdeaEntry[];
+  submitIdea: (input: {
+    title: string;
+    description: string;
+    category: string;
+    scope: 'sbu' | 'group';
+  }) => Promise<string | null>;
+  updateIdeaStatus: (
+    ideaId: string,
+    status: IdeaStatus,
+    validatorNotes: string
+  ) => Promise<string | null>;
+  upvoteIdea: (ideaId: string) => Promise<void>;
+  trackerItems: StrategyTrackerItem[];
+  addTrackerItem: (
+    item: Omit<StrategyTrackerItem, 'id'>
+  ) => Promise<string | null>;
+  updateTrackerDates: (
+    itemId: string,
+    actualStartDate: string,
+    actualEndDate: string,
+    staffRemarks: string,
+    supervisorRemarks: string
+  ) => Promise<string | null>;
+  toggleStrategicLead: (userId: string, isLead: boolean) => Promise<void>;
   auditLogs: AuditLogEntry[];
   addAuditLog: (
     eventType: AuditLogEntry['eventType'],
@@ -149,6 +179,8 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     useState<SelfServiceRequest[]>(INITIAL_SELF_SERVICE);
   const [events, setEvents] = useState<WorkplaceEvent[]>(INITIAL_EVENTS);
   const [recognition, setRecognition] = useState<RecognitionItem[]>(INITIAL_RECOGNITION);
+  const [ideas, setIdeas] = useState<IdeaEntry[]>(INITIAL_IDEAS);
+  const [trackerItems, setTrackerItems] = useState<StrategyTrackerItem[]>(INITIAL_TRACKER_ITEMS);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
 
   const loadLiveSupabaseData = async (userId: string, email: string) => {
@@ -179,6 +211,7 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         businessUnitId: profile.business_unit_id as BusinessUnitId,
         department: profile.department || 'General',
         mfaEnabled: Boolean(profile.mfa_verified),
+        isStrategicLead: Boolean(profile.is_strategic_lead),
         mustChangePassword: Boolean(profile.must_change_password),
         employmentStatus: profile.employment_status,
         avatarInitials: initials || 'OC',
@@ -262,6 +295,7 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           businessUnitId: p.business_unit_id as BusinessUnitId,
           department: p.department || 'General',
           mfaEnabled: Boolean(p.mfa_verified),
+          isStrategicLead: Boolean(p.is_strategic_lead),
           mustChangePassword: Boolean(p.must_change_password),
           employmentStatus: p.employment_status,
           avatarInitials: (p.full_name as string)
@@ -395,7 +429,12 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       );
     }
 
-    const ramsRes = await supabase.from('rams_references').select('*');
+    const [ramsRes, ideasRes, trkRes] = await Promise.all([
+      supabase.from('rams_references').select('*'),
+      supabase.from('ideas').select('*').order('created_at', { ascending: false }),
+      supabase.from('strategy_tracker_items').select('*').order('initiative_no', { ascending: true }),
+    ]);
+
     if (ramsRes.data && ramsRes.data.length > 0) {
       setRamsRequests(
         ramsRes.data.map((r) => ({
@@ -410,6 +449,52 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           status: r.status,
           updatedAt: String(r.updated_at).slice(0, 16).replace('T', ' '),
           deepLink: r.deep_link,
+        }))
+      );
+    }
+
+    if (ideasRes.data && ideasRes.data.length > 0) {
+      setIdeas(
+        ideasRes.data.map((i) => ({
+          id: i.id,
+          title: i.title,
+          description: i.description,
+          category: i.category,
+          scope: i.scope,
+          businessUnitId: i.business_unit_id as BusinessUnitId,
+          authorName: i.author_name,
+          status: i.status as IdeaStatus,
+          validatorNotes: i.validator_notes ?? undefined,
+          upvotes: i.upvotes,
+          createdAt: String(i.created_at).slice(0, 10),
+        }))
+      );
+    }
+
+    if (trkRes.data && trkRes.data.length > 0) {
+      setTrackerItems(
+        trkRes.data.map((t) => ({
+          id: t.id,
+          businessUnitId: t.business_unit_id as BusinessUnitId,
+          unitLabel: t.unit_label,
+          initiativeNo: t.initiative_no,
+          initiativeTitle: t.initiative_title,
+          subInitiativeNo: t.sub_initiative_no ?? undefined,
+          subInitiativeTitle: t.sub_initiative_title ?? undefined,
+          activityNo: t.activity_no ?? undefined,
+          activityTitle: t.activity_title ?? undefined,
+          subActivityNo: t.sub_activity_no ?? undefined,
+          subActivityTitle: t.sub_activity_title ?? undefined,
+          responsibleUnit: t.responsible_unit ?? undefined,
+          responsiblePosition: t.responsible_position ?? undefined,
+          responsibleName: t.responsible_name ?? undefined,
+          plannedStartDate: t.planned_start_date ?? '',
+          plannedEndDate: t.planned_end_date ?? '',
+          actualStartDate: t.actual_start_date ?? undefined,
+          actualEndDate: t.actual_end_date ?? undefined,
+          staffRemarks: t.staff_remarks ?? undefined,
+          supervisorRemarks: t.supervisor_remarks ?? undefined,
+          notes: t.notes ?? undefined,
         }))
       );
     }
@@ -1103,6 +1188,171 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     );
   };
 
+  const submitIdea = async (input: {
+    title: string;
+    description: string;
+    category: string;
+    scope: 'sbu' | 'group';
+  }): Promise<string | null> => {
+    const targetSbu: BusinessUnitId =
+      input.scope === 'group' ? 'group' : currentUser.businessUnitId;
+    const newIdea: IdeaEntry = {
+      id: `idea-${Date.now()}`,
+      title: input.title,
+      description: input.description,
+      category: input.category,
+      scope: input.scope,
+      businessUnitId: targetSbu,
+      authorName: currentUser.fullName,
+      status: 'submitted',
+      upvotes: 1,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setIdeas((prev) => [newIdea, ...prev]);
+
+    if (authMode === 'supabase' && supabase) {
+      const { error } = await supabase.from('ideas').insert({
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        scope: input.scope,
+        business_unit_id: targetSbu,
+        author_id: currentUser.id,
+        author_name: currentUser.fullName,
+      });
+      if (error) return error.message;
+      await loadLiveSupabaseData(currentUser.id, currentUser.email);
+    }
+    return null;
+  };
+
+  const updateIdeaStatus = async (
+    ideaId: string,
+    status: IdeaStatus,
+    validatorNotes: string
+  ): Promise<string | null> => {
+    setIdeas((prev) =>
+      prev.map((i) => (i.id === ideaId ? { ...i, status, validatorNotes } : i))
+    );
+    if (authMode === 'supabase' && supabase) {
+      const { error } = await supabase
+        .from('ideas')
+        .update({
+          status,
+          validator_notes: validatorNotes,
+          validated_by: currentUser.id,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', ideaId);
+      if (error) return error.message;
+    }
+    return null;
+  };
+
+  const upvoteIdea = async (ideaId: string) => {
+    const target = ideas.find((i) => i.id === ideaId);
+    const nextVotes = (target?.upvotes ?? 0) + 1;
+    setIdeas((prev) => prev.map((i) => (i.id === ideaId ? { ...i, upvotes: nextVotes } : i)));
+    if (authMode === 'supabase' && supabase) {
+      await supabase.from('ideas').update({ upvotes: nextVotes }).eq('id', ideaId);
+    }
+  };
+
+  const addTrackerItem = async (
+    item: Omit<StrategyTrackerItem, 'id'>
+  ): Promise<string | null> => {
+    const newEntry: StrategyTrackerItem = {
+      ...item,
+      id: `trk-${Date.now()}`,
+    };
+    setTrackerItems((prev) => [...prev, newEntry]);
+
+    if (authMode === 'supabase' && supabase) {
+      const { error } = await supabase.from('strategy_tracker_items').insert({
+        business_unit_id: item.businessUnitId,
+        unit_label: item.unitLabel,
+        initiative_no: item.initiativeNo,
+        initiative_title: item.initiativeTitle,
+        sub_initiative_no: item.subInitiativeNo || null,
+        sub_initiative_title: item.subInitiativeTitle || null,
+        activity_no: item.activityNo || null,
+        activity_title: item.activityTitle || null,
+        sub_activity_no: item.subActivityNo || null,
+        sub_activity_title: item.subActivityTitle || null,
+        responsible_unit: item.responsibleUnit || null,
+        responsible_position: item.responsiblePosition || null,
+        responsible_name: item.responsibleName || null,
+        planned_start_date: item.plannedStartDate || null,
+        planned_end_date: item.plannedEndDate || null,
+        actual_start_date: item.actualStartDate || null,
+        actual_end_date: item.actualEndDate || null,
+        staff_remarks: item.staffRemarks || null,
+        supervisor_remarks: item.supervisorRemarks || null,
+        notes: item.notes || null,
+        created_by: currentUser.id,
+      });
+      if (error) return error.message;
+      await loadLiveSupabaseData(currentUser.id, currentUser.email);
+    }
+    return null;
+  };
+
+  const updateTrackerDates = async (
+    itemId: string,
+    actualStartDate: string,
+    actualEndDate: string,
+    staffRemarks: string,
+    supervisorRemarks: string
+  ): Promise<string | null> => {
+    setTrackerItems((prev) =>
+      prev.map((t) =>
+        t.id === itemId
+          ? {
+              ...t,
+              actualStartDate: actualStartDate || undefined,
+              actualEndDate: actualEndDate || undefined,
+              staffRemarks: staffRemarks || undefined,
+              supervisorRemarks: supervisorRemarks || undefined,
+            }
+          : t
+      )
+    );
+    if (authMode === 'supabase' && supabase) {
+      const { error } = await supabase
+        .from('strategy_tracker_items')
+        .update({
+          actual_start_date: actualStartDate || null,
+          actual_end_date: actualEndDate || null,
+          staff_remarks: staffRemarks || null,
+          supervisor_remarks: supervisorRemarks || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', itemId);
+      if (error) return error.message;
+    }
+    return null;
+  };
+
+  const toggleStrategicLead = async (userId: string, isLead: boolean) => {
+    if (authMode === 'supabase' && supabase) {
+      await supabase
+        .from('profiles')
+        .update({ is_strategic_lead: isLead })
+        .eq('id', userId);
+    }
+    setAdminProfiles((prev) =>
+      prev.map((p) => (p.id === userId ? { ...p, isStrategicLead: isLead } : p))
+    );
+    if (userId === currentUser.id) {
+      setCurrentUser((prev) => ({ ...prev, isStrategicLead: isLead }));
+    }
+    await addAuditLog(
+      'ROLE_ASSIGNMENT_CHANGE',
+      `Set Strategic Lead=${isLead} for user ${userId}`,
+      'Allowed'
+    );
+  };
+
   return (
     <WorkplaceContext.Provider
       value={{
@@ -1143,6 +1393,14 @@ export const WorkplaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         toggleEventRegistration,
         recognition,
         applaudRecognition,
+        ideas,
+        submitIdea,
+        updateIdeaStatus,
+        upvoteIdea,
+        trackerItems,
+        addTrackerItem,
+        updateTrackerDates,
+        toggleStrategicLead,
         auditLogs,
         addAuditLog,
       }}
